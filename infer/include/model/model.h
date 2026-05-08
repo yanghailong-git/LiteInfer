@@ -1,3 +1,15 @@
+/**
+ * @brief 模型基类声明
+ *
+ * Model 是所有 LLM（LLaMA2/3、Qwen2/3）的抽象基类，定义了通用的生命周期和接口：
+ *   - init()：初始化（mmap 模型、创建层、分配缓冲区、加载 tokenizer）
+ *   - predict()：单步前向推理（prefill 或生成阶段）
+ *   - forward()：执行一次完整的 Transformer forward pass
+ *   - embedding()：token ID → 嵌入向量
+ *   - encode()/decode()：文本 ↔ token ID
+ *
+ * 子类需要实现 init_mem()、create_layers()、create_param_layers() 等纯虚函数。
+ */
 #ifndef INFER_INCLUDE_MODEL_MODEL_H_
 #define INFER_INCLUDE_MODEL_MODEL_H_
 #include <op/embedding.h>
@@ -12,6 +24,7 @@
 #include "tensor/tensor.h"
 
 namespace model {
+
 class Model {
  public:
   explicit Model(base::TokenizerType tokenizer_type, base::ModelType model_type,

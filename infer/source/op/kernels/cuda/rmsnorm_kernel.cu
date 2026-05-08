@@ -1,9 +1,16 @@
 #include <device_launch_parameters.h>
 #include <cub/block/block_reduce.cuh>
 #include "rmsnorm_kernel.cuh"
+
 namespace kernel {
+
 /**
- * 计算多维输入 in = (dim1, dim2), 计算在dim2维度上的rmsnorm
+ * @brief CUDA RMSNorm 核函数（多维按行版本）
+ *
+ * 对输入 in [dim_size, size] 的每一行独立计算 RMSNorm：
+ *   out[bid, i] = weight[i] * in[bid, i] / sqrt(mean(in[bid]^2) + eps)
+ *
+ * 使用 float4 向量化加载提升内存带宽，CUB BlockReduce 做块内归约。
  */
 static __global__ void row_rmsnorm_f32_dim(float* in, float* wei, float* out, int dim_size,
                                            int size, float eps) {
@@ -19,6 +26,7 @@ static __global__ void row_rmsnorm_f32_dim(float* in, float* wei, float* out, in
   const int pack_num = size / pack_size;
   const int pack_off = pack_size * pack_num;
 
+  // Step 1: 计算该行元素的平方和（向量化 + 剩余元素）
   float sum = 0.0f;
   float4* in_pack = reinterpret_cast<float4*>(block_in);
   for (int i = tid; i < pack_num; i += blockDim.x) {
@@ -44,6 +52,7 @@ static __global__ void row_rmsnorm_f32_dim(float* in, float* wei, float* out, in
   sum = shared_val;
   const float scale = rsqrtf(sum / static_cast<float>(size) + eps);
 
+  // Step 2: 逐元素计算输出（向量化 + 剩余元素）
   float4* wei_pack = reinterpret_cast<float4*>(wei);
   float4* out_pack = reinterpret_cast<float4*>(block_out);
   for (int i = tid; i < pack_num; i += blockDim.x) {
@@ -59,6 +68,12 @@ static __global__ void row_rmsnorm_f32_dim(float* in, float* wei, float* out, in
   }
 }
 
+/**
+ * @brief CUDA RMSNorm 核函数（单向量版本）
+ *
+ * 对单个一维向量计算 RMSNorm，逻辑与 row_rmsnorm_f32_dim 一致，
+ * 但只处理一行（bid 固定为 0）。
+ */
 template <int32_t BLOCK_DIM>
 static __global__ void row_rmsnorm_f32(float* in, float* wei, float* out, int size, float eps) {
   const int tid = threadIdx.x;
@@ -107,6 +122,9 @@ static __global__ void row_rmsnorm_f32(float* in, float* wei, float* out, int si
   }
 }
 
+/**
+ * @brief CUDA RMSNorm 主机端封装（单向量版本）
+ */
 void rmsnorm_kernel_cu(const tensor::Tensor& input, const tensor::Tensor& weight,
                        const tensor::Tensor& output, void* stream) {
   CHECK(!input.is_empty());
@@ -135,6 +153,12 @@ void rmsnorm_kernel_cu(const tensor::Tensor& input, const tensor::Tensor& weight
   }
 }
 
+/**
+ * @brief CUDA RMSNorm 主机端封装（多维按行版本）
+ *
+ * 对多维输入按最后一维逐行计算 RMSNorm。
+ * 例如输入 [batch, dim]，启动 batch 个 block，每个 block 处理一行。
+ */
 void rmsnorm_kernel_cu_dim(const tensor::Tensor& input, const tensor::Tensor& weight,
                            const tensor::Tensor& output, int32_t dim, void* stream) {
   CHECK(!input.is_empty());
@@ -162,4 +186,5 @@ void rmsnorm_kernel_cu_dim(const tensor::Tensor& input, const tensor::Tensor& we
     row_rmsnorm_f32_dim<<<dim_size, threads_num>>>(in_ptr, wei_ptr, out_ptr, dim_size, size, eps);
   }
 }
+
 }  // namespace kernel

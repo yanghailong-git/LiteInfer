@@ -1,16 +1,37 @@
+/**
+ * @brief RMSNorm 归一化层实现
+ *
+ * RmsNormLayer 对输入张量执行 Root Mean Square Layer Normalization：
+ *   output = input / RMS(input) * weight
+ * 其中 RMS = sqrt(mean(x^2) + eps)。
+ *
+ * 支持两种模式：
+ *   - 输入为 1D：使用标准 RMSNorm kernel（用于 input norm / post-attention norm）
+ *   - 输入为多行：使用指定维度的 RMSNorm kernel（用于 Qwen3 的 Q/K per-head norm）
+ */
 #include "op/rmsnorm.h"
 #include <cuda_runtime_api.h>
 #include <armadillo>
 #include "kernels/cpu/rmsnorm_kernel.h"
 #include "kernels/kernels_interface.h"
 namespace op {
+
+/**
+ * @brief 构造函数
+ * @param device_type 运行设备类型
+ * @param dim         归一化维度（每行/每向量参与计算的元素个数）
+ */
 RmsNormLayer::RmsNormLayer(base::DeviceType device_type, int32_t dim)
     : LayerParam(device_type, LayerType::kLayerRMSNorm, false, "RMSNorm"), dim_(dim) {
   reset_input_size(1);
   reset_output_size(1);
-  reset_weight_size(1);
+  reset_weight_size(1);  // 可学习的缩放权重 gamma
 }
 
+/**
+ * @brief 前向传播：根据输入维度选择对应 RMSNorm kernel
+ * @return 成功返回 Success
+ */
 base::Status RmsNormLayer::forward() {
   auto status = check();
   if (!status) {

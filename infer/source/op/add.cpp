@@ -1,12 +1,29 @@
+/**
+ * @brief 逐元素加法算子层实现
+ *
+ * VecAddLayer 将两个同维度的输入张量逐元素相加，结果写入输出张量。
+ * 内部通过工厂函数 get_add_kernel() 获取对应设备（CPU/CUDA）的加法 kernel。
+ */
 #include "op/add.h"
 #include "kernels/kernels_interface.h"
 namespace op {
+
+/**
+ * @brief 构造函数
+ * @param device_type 运行设备类型（CPU 或 CUDA）
+ */
 VecAddLayer::VecAddLayer(base::DeviceType device_type)
     : Layer(device_type, LayerType::kLayerAdd, "Add") {
-  reset_input_size(2);
-  reset_output_size(1);
+  reset_input_size(2);   // 两个输入张量
+  reset_output_size(1);  // 一个输出张量
 }
 
+/**
+ * @brief 检查输入输出张量的合法性
+ *
+ * 验证两个输入张量与输出张量的设备类型、数据类型和元素个数是否一致。
+ * @return 成功返回 Success，否则返回对应的错误状态
+ */
 base::Status VecAddLayer::check() const {
   tensor::Tensor input1 = this->get_input(0);
   tensor::Tensor input2 = this->get_input(1);

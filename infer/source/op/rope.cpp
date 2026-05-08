@@ -1,17 +1,35 @@
+/**
+ * @brief 旋转位置编码（RoPE, Rotary Position Embedding）层实现
+ *
+ * RoPELayer 对 Query 和 Key 张量应用旋转位置编码，利用预计算的 sin/cos 缓存表，
+ * 将位置信息注入到注意力计算中。输入包括 Q、K、当前位置 pos，以及 sin/cos 缓存。
+ */
 #include "op/rope.h"
 #include <cmath>
 #include "kernels/cpu/rope_kernel.h"
 #include "kernels/kernels_interface.h"
 namespace op {
+
+/**
+ * @brief 构造函数
+ * @param device_type 运行设备类型
+ * @param dim         Query 的总维度（head_num * head_size）
+ * @param kv_dim      Key/Value 的总维度
+ * @param head_size   每个注意力头的维度
+ */
 RoPELayer::RoPELayer(base::DeviceType device_type, int32_t dim, int32_t kv_dim, int32_t head_size)
     : Layer(device_type, LayerType::kLayerRoPe, "RoPe"),
       dim_(dim),
       kv_dim_(kv_dim),
       head_size_(head_size) {
-  reset_input_size(5);
-  reset_output_size(1);
+  reset_input_size(5);   // input_q, input_k, input_pos, sin_cache, cos_cache
+  reset_output_size(1);  // 原地修改后的 Q/K（通常与输入共享内存）
 }
 
+/**
+ * @brief 前向传播：对 Q 和 K 应用 RoPE
+ * @return 成功返回 Success
+ */
 base::Status RoPELayer::forward() {
   base::Status status = check();
   if (!status) {

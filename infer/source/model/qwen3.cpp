@@ -10,8 +10,15 @@
 #include "../op/kernels/cpu/rope_kernel.h"
 #include "../op/kernels/cuda/rope_kernel.cuh"
 #include "base/tick.h"
+
 namespace model {
 
+/**
+ * @brief 将所有计算层从 CPU 内存迁移到 CUDA 显存
+ *
+ * 遍历 Qwen3Layers 中所有层（matmul、rmsnorm、rope、mha、embedding、swiglu、add、cls），
+ * 调用各层的 to_cuda() 方法，将权重和计算迁移到 GPU。
+ */
 void Qwen3Layers::to_cuda(std::shared_ptr<kernel::CudaConfig> config) {
   if (add_layer_) {
     add_layer_->set_cuda_config(config);
@@ -105,6 +112,17 @@ Qwen3Model::Qwen3Model(base::TokenizerType tokenizer_type, std::string token_pat
     : Model(tokenizer_type, base::ModelType::kModelTypeLLama2, std::move(token_path),
             std::move(model_path), is_quant_model) {}
 
+/**
+ * @brief 初始化 Qwen3 模型
+ *
+ * 初始化流程：
+ * 1. 校验路径和设备兼容性（CPU 不支持 INT8 量化）
+ * 2. 若为 CUDA 设备，创建 CUDA 流和配置
+ * 3. 从文件加载模型（gen_model_from_file：tokenizer + mmap 权重 + 创建层）
+ * 4. 初始化运行时内存缓冲区（init_mem）
+ * 5. 预计算 RoPE 的 sin/cos 缓存表
+ * 6. 创建采样器（ArgmaxSampler）
+ */
 base::Status Qwen3Model::init(base::DeviceType device_type) {
   using namespace base;
   if (token_path_.empty()) {
@@ -145,6 +163,17 @@ base::Status Qwen3Model::init(base::DeviceType device_type) {
   return error::Success();
 }
 
+/**
+ * @brief Transformer 前向传播主流程
+ *
+ * 对每一层执行：
+ * 1. attention_rms   : Attention 前的 RMSNorm
+ * 2. attention_qkv   : 计算 Q、K、V（含 RoPE、QueryNorm、KeyNorm）
+ * 3. attention_mha   : 多头注意力 + Wo 投影
+ * 4. feed_forward    : FFN (SwiGLU) + 残差连接
+ *
+ * 最后执行 cls_logits 生成词表上的 logits 分布。
+ */
 base::Status Qwen3Model::forward(const tensor::Tensor& input, const tensor::Tensor& pos_tensor,
                                  int& next) const {
   if (input.is_empty()) {
@@ -167,6 +196,15 @@ base::Status Qwen3Model::forward(const tensor::Tensor& input, const tensor::Tens
   return base::error::Success();
 }
 
+/**
+ * @brief 创建无参数计算层（权重通过 set_weight 从模型文件加载）
+ *
+ * 包括：
+ * - RoPE 层（旋转位置编码）
+ * - MultiHeadAttention 层
+ * - VecAdd 层（残差加法）
+ * - SwiGLU 层（FFN 激活，使用 immediate_dim_）
+ */
 void Qwen3Model::create_nonparam_layers() {
   CHECK(qwen_layers_ != nullptr);
   qwen_layers_->rope_layer_ = std::make_shared<op::RoPELayer>(
@@ -182,8 +220,21 @@ void Qwen3Model::create_nonparam_layers() {
       std::make_shared<op::SwiGLULayer>(device_type_, config_->immediate_dim_);
 }
 
+/**
+ * @brief INT8 量化参数层创建（Qwen3 暂未实现）
+ */
 void Qwen3Model::create_param_quant_layers() {}
 
+/**
+ * @brief 创建 FP32 参数层
+ *
+ * Qwen3 的权重布局与 LLaMA2/Qwen2 不同：
+ * - 先创建所有 RMSNorm（input_norm + ffn_norm + query_norm + key_norm + final_norm）
+ * - 然后 Embedding（hidden_dim 维度）
+ * - 然后 Attention 的 Wq/Wk/Wv/Wo
+ * - 然后 FFN 的 W1/W2/W3（使用 immediate_dim_）
+ * - 最后 lm_head
+ */
 void Qwen3Model::create_param_layers() {
   CHECK(qwen_layers_ != nullptr);
 
@@ -299,6 +350,17 @@ void Qwen3Model::create_param_layers() {
   qwen_layers_->cls_layer_ = lm_head;
 }
 
+/**
+ * @brief 初始化模型运行时内存缓冲区
+ *
+ * Qwen3 使用 hidden_dim_ 作为主要中间维度（而非 dim_），
+ * 因此缓冲区大小与 LLaMA2/Qwen2 不同：
+ * - embedding、rmsnorm、attention_output 等使用 hidden_dim_
+ * - query 使用 dim_
+ * - w1/w3 使用 immediate_dim_
+ *
+ * 若为 CUDA 设备，同时调用 to_cuda() 将层权重迁移到显存。
+ */
 void Qwen3Model::init_mem() {
   std::shared_ptr<base::DeviceAllocator> alloc;
   if (device_type_ == base::DeviceType::kDeviceCPU) {
@@ -380,6 +442,16 @@ void Qwen3Model::init_mem() {
   CHECK(insert_buffer(ModelBufferType::kForwardOutput, forward_output));
 }
 
+/**
+ * @brief 创建并校验所有模型层
+ *
+ * Qwen3 的 RMSNorm 层数量为 4 * layer_num + 1：
+ * - 每层 2 个（attention_norm + ffn_norm）
+ * - 每层 2 个（query_norm + key_norm）
+ * - 最终 1 个（final_norm）
+ *
+ * 量化模型暂未支持，直接返回 FunctionNotImplement。
+ */
 base::Status Qwen3Model::create_layers() {
   using namespace base;
   if (!qwen_layers_) {
@@ -457,6 +529,12 @@ base::Status Qwen3Model::create_layers() {
   return error::Success();
 }
 
+/**
+ * @brief Attention 前的 RMSNorm
+ *
+ * 对输入做 RMSNorm 归一化，结果写入 kOutputRMSNorm 缓冲区，
+ * 供后续 Q/K/V 投影使用。
+ */
 void Qwen3Model::attention_rms(int32_t layer_idx, const tensor::Tensor& input) const {
   CHECK(qwen_layers_ != nullptr);
   // attn rmsnorm
@@ -468,6 +546,22 @@ void Qwen3Model::attention_rms(int32_t layer_idx, const tensor::Tensor& input) c
   STATUS_CHECK(rmsnorm_layer->forward(input, rmsnorm_output));
 }
 
+/**
+ * @brief 计算 Attention 的 Q、K、V 投影并应用 RoPE 和 Q/K Norm
+ *
+ * Qwen3 与 LLaMA2/Qwen2 的主要区别：
+ * 1. 在 RoPE 之前对 query 和 key 分别做 RMSNorm（QueryNorm / KeyNorm）
+ * 2. query/key 在 norm 时需要 reshape 为 [num_heads, head_size] 再还原
+ *
+ * 执行流程：
+ * 1. 从 KV Cache 中切出当前位置的 key 和 value
+ * 2. Wq @ rmsnorm_output → query
+ * 3. QueryNorm(query) → query
+ * 4. Wk @ rmsnorm_output → key
+ * 5. KeyNorm(key) → key
+ * 6. Wv @ rmsnorm_output → value
+ * 7. 对 query 和 key 应用 RoPE
+ */
 void Qwen3Model::attention_qkv(int32_t layer_idx, const tensor::Tensor& pos_tensor) const {
   CHECK(qwen_layers_ != nullptr);
   // kv cache
@@ -513,6 +607,11 @@ void Qwen3Model::attention_qkv(int32_t layer_idx, const tensor::Tensor& pos_tens
       get_buffer(ModelBufferType::kCosCache), tensor::Tensor{}));
 }
 
+/**
+ * @brief 预测入口：前向传播 + 后处理采样
+ *
+ * 先执行完整的前向传播生成 logits，再通过 post_processing 采样得到下一个 token。
+ */
 base::Status Qwen3Model::predict(const tensor::Tensor& input, const tensor::Tensor& pos_tensor,
                                  bool is_prompt, int& next) const {
   auto status = forward(input, pos_tensor, next);
@@ -523,6 +622,14 @@ base::Status Qwen3Model::predict(const tensor::Tensor& input, const tensor::Tens
   return base::error::Success();
 }
 
+/**
+ * @brief 多头注意力计算 + Wo 投影
+ *
+ * 执行流程：
+ * 1. 从 KV Cache 中读取完整的 key/value 缓存
+ * 2. MHA 层计算注意力输出（含 mask、softmax、与 value 相乘）
+ * 3. Wo @ attention_output → 最终 attention 输出
+ */
 void Qwen3Model::attention_mha(int32_t layer_idx, const tensor::Tensor& pos_tensor) const {
   CHECK(qwen_layers_ != nullptr);
   // mha
@@ -549,6 +656,18 @@ void Qwen3Model::attention_mha(int32_t layer_idx, const tensor::Tensor& pos_tens
   STATUS_CHECK(wo_layer->forward(mha_output, attn_output));
 }
 
+/**
+ * @brief 前馈网络（Feed Forward Network）
+ *
+ * 执行 Qwen3 的 SwiGLU FFN：
+ * 1. 残差连接：input + attention_output
+ * 2. FFN RMSNorm（post attention layernorm）
+ * 3. W1 @ ffn_norm → gate branch
+ * 4. W3 @ ffn_norm → up branch
+ * 5. SwiGLU(gate, up) → activation
+ * 6. W2 @ swiglu_output → ffn_output
+ * 7. 残差连接：input + ffn_output
+ */
 void Qwen3Model::feed_forward(int32_t layer_idx, const tensor::Tensor& input) const {
   CHECK(qwen_layers_ != nullptr);
   // residual add
@@ -593,6 +712,15 @@ void Qwen3Model::feed_forward(int32_t layer_idx, const tensor::Tensor& input) co
   STATUS_CHECK(qwen_layers_->add_layer_->forward(input, w2_output, input));
 }
 
+/**
+ * @brief 词嵌入层前向传播
+ *
+ * 将输入 token ID 序列转换为对应的嵌入向量。
+ * Qwen3 的 embedding 维度为 hidden_dim_（而非 dim_）。
+ *
+ * @param tokens 输入 token ID 序列
+ * @return {input_tokens, input_embeddings, input_token_num} 三元组
+ */
 op::EmbeddingOutput Qwen3Model::embedding(const std::vector<int>& tokens) const {
   auto input_tokens = get_buffer(ModelBufferType::kInputTokens);
   auto input_embeddings = get_buffer(ModelBufferType::kInputEmbeddings);
@@ -615,6 +743,13 @@ op::EmbeddingOutput Qwen3Model::embedding(const std::vector<int>& tokens) const 
   return output;
 }
 
+/**
+ * @brief 生成最终分类 logits
+ *
+ * 执行流程：
+ * 1. 最终 RMSNorm 归一化
+ * 2. CLS 层（lm_head）投影到词表维度，生成 logits
+ */
 void Qwen3Model::cls_logits(const tensor::Tensor& input) const {
   CHECK(qwen_layers_ != nullptr);
   const auto& norm = qwen_layers_->rmsnorm_layers_.at(2 * config_->layer_num_);
@@ -626,6 +761,12 @@ void Qwen3Model::cls_logits(const tensor::Tensor& input) const {
   STATUS_CHECK(qwen_layers_->cls_layer_->forward(input, forward_output));
 }
 
+/**
+ * @brief 后处理：从 logits 中采样下一个 token
+ *
+ * prompt 阶段不采样，直接返回 -1；
+ * 生成阶段使用 ArgmaxSampler 从 logits 分布中采样（取 argmax）。
+ */
 int32_t Qwen3Model::post_processing(const tensor::Tensor& pos, bool is_prompt) const {
   tensor::Tensor forward_output = get_buffer(ModelBufferType::kForwardOutput);
   const float* forward_logits = forward_output.ptr<float>();

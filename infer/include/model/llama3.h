@@ -1,3 +1,9 @@
+/**
+ * @brief LLaMA2/3 模型类声明
+ *
+ * LLaMA 系列模型的具体实现，继承自 Model 基类。
+ * 结构特点：RMSNorm → Attention (QKV + RoPE + MHA) → Residual → FFN (SwiGLU) → Residual
+ */
 #ifndef INFER_INCLUDE_MODEL_LLAMA_H_
 #define INFER_INCLUDE_MODEL_LLAMA_H_
 #include <base/cuda_config.h>
@@ -8,6 +14,7 @@
 #include "op/swiglu.h"
 namespace model {
 
+/** @brief LLaMA 模型所有层的集合（每层由 vector 管理，共享 Layer 基类接口） */
 struct LLama2Layers {
   std::shared_ptr<op::Layer> add_layer_;
   std::shared_ptr<op::Layer> rope_layer_;

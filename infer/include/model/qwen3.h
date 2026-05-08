@@ -1,3 +1,11 @@
+/**
+ * @brief Qwen3 模型类声明（条件编译）
+ *
+ * Qwen3 在 Qwen2 基础上增加了：
+ *   - QueryNorm / KeyNorm：每层 attention 前对 Q/K 做 per-head RMSNorm
+ *   - immediate_dim_：FFN 中 w1/w3 的投影维度与 hidden_dim_ 分离
+ *   - 独立的 QWen3TransformerConfig（无 immediate_dim_ 条件编译宏）
+ */
 #ifndef INFER_INCLUDE_MODEL_LLAMA_H_
 #define INFER_INCLUDE_MODEL_LLAMA_H_
 #include <base/cuda_config.h>
@@ -7,6 +15,8 @@
 #include "op/rope.h"
 #include "op/swiglu.h"
 namespace model {
+
+/** @brief Qwen3 专用 Transformer 配置（immediate_size 独立字段） */
 struct QWen3TransformerConfig {
   int32_t kv_dim_ = 0;
   int32_t kv_mul_ = 0;

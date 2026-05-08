@@ -1,7 +1,15 @@
 #include "../kernels_interface.h"
 #include "argmax_kernel.cuh"
 #include "tensor/tensor.h"
+
 namespace kernel {
+
+/**
+ * @brief Warp 级 Argmax 归约（单个 warp 内找最大值索引）
+ *
+ * 使用 `__shfl_down_sync` 在 warp 内横向交换数据，
+ * 逐级比较找到 warp 内的最大值及其索引。
+ */
 __forceinline__ __device__ void warp_reduce_argmax(float& val, size_t& ptr) {
   float tmp_val;
   size_t tmp_ptr;
@@ -19,6 +27,12 @@ __forceinline__ __device__ void warp_reduce_argmax(float& val, size_t& ptr) {
   }
 }
 
+/**
+ * @brief Block 级 Argmax 归约（整个 block 内找最大值索引）
+ *
+ * 先让每个 warp 做 warp_reduce_argmax，
+ * 再把每个 warp 的结果汇总到共享内存，由 warp 0 做最终归约。
+ */
 __forceinline__ __device__ void block_reduce_argmax(float& val, size_t& ptr, float* shared_value,
                                                     size_t* shared_ptr) {
   int lane_id = threadIdx.x % warpSize;
@@ -46,6 +60,12 @@ __forceinline__ __device__ void block_reduce_argmax(float& val, size_t& ptr, flo
   }
 }
 
+/**
+ * @brief CUDA Argmax 核函数（FP32）
+ *
+ * 每个线程先在自己负责的元素中找局部最大值，
+ * 再通过 block_reduce_argmax 得到全局最大值索引，写入 output_idx。
+ */
 __global__ void argmax_kernel_fp32(const float* input_ptr, size_t size, size_t* output_idx) {
   __shared__ size_t shared_max_ptr[32];
   __shared__ float shared_max_value[32];
@@ -54,6 +74,7 @@ __global__ void argmax_kernel_fp32(const float* input_ptr, size_t size, size_t* 
     return;
   }
 
+  // 每个线程在全局数据中找自己的局部最大值（步长 = blockDim.x）
   size_t max_index = threadIdx.x;
   float max_value = input_ptr[max_index];
   for (size_t i = tid; i < size; i += blockDim.x) {
@@ -70,6 +91,12 @@ __global__ void argmax_kernel_fp32(const float* input_ptr, size_t size, size_t* 
   }
 }
 
+/**
+ * @brief CUDA Argmax 主机端封装
+ *
+ * 在 GPU 上分配一个 size_t 来接收结果，
+ * 核函数执行后通过 cudaMemcpy/cudaMemcpyAsync 将结果取回 CPU。
+ */
 size_t argmax_kernel_cu(const float* input_ptr, size_t size, void* stream) {
   std::shared_ptr<base::DeviceAllocator> alloc_cu =
       base::CUDADeviceAllocatorFactory::get_instance();
@@ -85,4 +112,5 @@ size_t argmax_kernel_cu(const float* input_ptr, size_t size, void* stream) {
   }
   return output_index;
 }
+
 }  // namespace kernel

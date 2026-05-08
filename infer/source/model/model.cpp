@@ -2,7 +2,9 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+
 namespace model {
+
 Model::Model(base::TokenizerType tokenizer_type, base::ModelType model_type, std::string token_path,
              std::string model_path, bool is_quant_model)
     : tokenizer_type_(tokenizer_type),
@@ -17,6 +19,12 @@ const std::string& Model::token_path() const { return token_path_; }
 
 const std::string& Model::model_path() const { return model_path_; }
 
+/**
+ * @brief 将张量插入模型的缓冲区管理表
+ * @param buffer_idx 缓冲区类型标识（如 kInputTokens, kKeyCache 等）
+ * @param tensor 要插入的张量
+ * @return 成功返回 Success，已存在返回 KeyHasExits，空张量返回 InvalidArgument
+ */
 base::Status Model::insert_buffer(ModelBufferType buffer_idx, const tensor::Tensor& tensor) {
   if (buffers_.count(buffer_idx) > 0) {
     return base::error::KeyHasExits(std::to_string(int(buffer_idx)) + " has exits in the buffers");
@@ -28,16 +36,38 @@ base::Status Model::insert_buffer(ModelBufferType buffer_idx, const tensor::Tens
   return base::error::Success();
 }
 
+/**
+ * @brief 获取指定类型的缓冲区张量（非 const 版本）
+ * @param buffer_idx 缓冲区类型标识
+ * @return 对应的张量引用
+ */
 tensor::Tensor& Model::get_buffer(ModelBufferType buffer_idx) {
   CHECK_GT(buffers_.count(buffer_idx), 0) << int(buffer_idx);
   return buffers_.at(buffer_idx);
 }
 
+/**
+ * @brief 获取指定类型的缓冲区张量（const 版本）
+ * @param buffer_idx 缓冲区类型标识
+ * @return 对应的张量常量引用
+ */
 const tensor::Tensor& Model::get_buffer(ModelBufferType buffer_idx) const {
   CHECK_GT(buffers_.count(buffer_idx), 0);
   return buffers_.at(buffer_idx);
 }
 
+/**
+ * @brief 通过 mmap 读取模型权重文件
+ *
+ * 流程：
+ * 1. 打开模型文件并读取头部配置（ModelConfig）
+ * 2. 若为量化模型，额外读取 group_size_
+ * 3. 根据配置生成模型元数据（generate_model_infos）
+ * 4. 通过 fstat 获取文件大小，mmap 映射到内存
+ * 5. 计算权重数据起始偏移（跳过头部配置）
+ *
+ * @return 成功返回 Success，失败返回对应的错误状态
+ */
 base::Status Model::read_model_file() {
   using namespace base;
   if (model_path_.empty()) {
@@ -110,6 +140,19 @@ base::Status Model::read_model_file() {
   return error::Success();
 }
 
+/**
+ * @brief 从 ModelConfig 结构生成模型运行时配置
+ *
+ * 计算并填充 TransformerConfig 中的派生参数：
+ * - kv_dim_ : KV 缓存维度 = dim * kv_head_num / head_num
+ * - kv_mul_ : GQA 中 query head 与 kv head 的倍数 = head_num / kv_head_num
+ * - head_size_ : 每个 head 的维度 = dim / head_num
+ * - is_shared_weight_ : 是否共享 embedding 和输出层权重（vocab_size > 0）
+ * - vocab_size_ : 词表大小（取绝对值）
+ *
+ * @param config 从模型文件读取的原始配置
+ * @return 成功返回 Success
+ */
 base::Status Model::generate_model_infos(const ModelConfig& config) const {
   config_->dim_ = config.dim;
   config_->hidden_dim_ = config.hidden_dim;
@@ -140,6 +183,16 @@ base::Status Model::generate_model_infos(const ModelConfig& config) const {
   return base::error::Success();
 }
 
+/**
+ * @brief 创建 tokenizer 编码/解码层
+ *
+ * 根据 tokenizer_type_ 选择对应的分词器实现：
+ * - kEncodeSpe : SentencePiece（SpeEncodeLayer）
+ * - kEncodeBpe : BPE（BpeEncodeLayer，LLaMA3）
+ * - Qwen 专用 : QwenEncodeLayer（Qwen2/Qwen3）
+ *
+ * @return 成功返回 Success
+ */
 base::Status Model::create_encode_layer() {
   using namespace base;
 
@@ -166,6 +219,17 @@ base::Status Model::create_encode_layer() {
   return error::Success();
 }
 
+/**
+ * @brief 从文件加载并初始化完整模型
+ *
+ * 执行流程：
+ * 1. 创建 TransformerConfig
+ * 2. 初始化 tokenizer（create_encode_layer）
+ * 3. mmap 加载模型权重（read_model_file）
+ * 4. 创建所有计算层（create_layers）
+ *
+ * @return 成功返回 Success
+ */
 base::Status Model::gen_model_from_file() {
   using namespace base;
   config_ = std::make_unique<TransformerConfig>();
@@ -192,26 +256,57 @@ base::Status Model::gen_model_from_file() {
   return error::Success();
 }
 
+/**
+ * @brief 将输入文本编码为 token ID 序列
+ * @param sentence 输入文本
+ * @return token ID 序列
+ */
 std::vector<int32_t> Model::encode(const std::string& sentence) const {
   CHECK(encode_layer_ != nullptr);
   return encode_layer_->encode(sentence);
 }
 
+/**
+ * @brief 判断指定 token 是否为句子结束标记
+ * @param token_idx token ID
+ * @return true 表示句尾标记
+ */
 bool Model::is_sentence_ending(int32_t token_idx) const {
   CHECK(this->encode_layer_ != nullptr);
   return this->encode_layer_->is_sentence_ending(token_idx);
 }
 
+/**
+ * @brief 将单个 token ID 解码为文本
+ * @param token_idx token ID
+ * @return 对应的文本字符串
+ */
 std::string Model::decode(int32_t token_idx) const {
   CHECK(this->encode_layer_ != nullptr);
   return this->encode_layer_->decode(token_idx);
 }
 
+/**
+ * @brief 将 token ID 序列解码为文本
+ * @param token_idxs token ID 序列
+ * @return 对应的文本字符串
+ */
 std::string Model::decode(std::vector<int32_t> token_idxs) const {
   CHECK(this->encode_layer_ != nullptr);
   return this->encode_layer_->decode(token_idxs);
 }
 
+/**
+ * @brief 从 KV Cache 中切出当前位置对应的 Key 和 Value 张量
+ *
+ * KV Cache 布局：[layer_num, seq_len, kv_dim]
+ * 计算偏移：layer_offset = layer_idx * seq_len * kv_dim
+ *          cache_offset = layer_offset + token_pos * kv_dim
+ *
+ * @param layer_idx 当前 Transformer 层索引
+ * @param token_pos 当前 token 位置
+ * @return {key_tensor, value_tensor} 的 pair
+ */
 std::pair<tensor::Tensor, tensor::Tensor> Model::slice_kv_cache(int32_t layer_idx,
                                                                 int32_t token_pos) const {
   int32_t layer_offset = layer_idx * config_->seq_len_ * config_->kv_dim_;
@@ -231,6 +326,18 @@ std::pair<tensor::Tensor, tensor::Tensor> Model::slice_kv_cache(int32_t layer_id
   return {key, val};
 }
 
+/**
+ * @brief 构造模型单步输入张量
+ *
+ * 根据当前是否为 prompt 阶段，从 embedding 输出中提取对应位置的嵌入向量：
+ * - prompt 阶段：取 pos 位置的嵌入（顺序处理 prompt token）
+ * - 生成阶段：取 index 0 的嵌入（只处理最新生成的单个 token）
+ *
+ * @param pos_tensor 当前位置张量
+ * @param embedding_output 词嵌入层输出（包含 tokens、embeddings、token_num）
+ * @param is_prompt 当前是否处于 prompt 预填充阶段
+ * @return 构造好的输入张量
+ */
 tensor::Tensor Model::fill_input(const tensor::Tensor& pos_tensor,
                                  const op::EmbeddingOutput& embedding_output,
                                  bool is_prompt) const {

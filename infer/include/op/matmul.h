@@ -1,8 +1,14 @@
+/**
+ * @brief 矩阵乘法（Matmul）算子层声明
+ *
+ * 执行 y = x · W^T (+ bias)。支持 FP32 和 INT8 量化两种模式，可选 bias。
+ */
 #ifndef INFER_INCLUDE_OP_MATMUL_H_
 #define INFER_INCLUDE_OP_MATMUL_H_
 #include <base/cuda_config.h>
 #include "layer.h"
 namespace op {
+
 class MatmulLayer : public LayerParam {
  public:
   explicit MatmulLayer(base::DeviceType device_type, int32_t dim0, int32_t dim1,

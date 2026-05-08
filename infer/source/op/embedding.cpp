@@ -1,17 +1,31 @@
+/**
+ * @brief 词嵌入（Embedding）查找层实现
+ *
+ * EmbeddingLayer 根据输入的 token ID 序列，从嵌入权重矩阵中查找对应的向量，
+ * 生成 token 嵌入张量。输入为 int32 类型的 token ID 列表，输出为 FP32 嵌入向量。
+ */
 #include "op/embedding.h"
 #include "kernels/cpu/emb_kernel.h"
 #include "kernels/kernels_interface.h"
 #include "op/layer.h"
 namespace op {
+
+/**
+ * @brief 构造函数
+ * @param device_type 运行设备类型（CPU 或 CUDA）
+ * @param dim         嵌入向量维度
+ * @param seq_len     最大序列长度
+ * @param vocab_size  词表大小
+ */
 EmbeddingLayer::EmbeddingLayer(base::DeviceType device_type, int32_t dim, int32_t seq_len,
                                int32_t vocab_size)
     : dim_(dim),
       seq_len_(seq_len),
       vocab_size_(vocab_size),
       LayerParam(device_type, LayerType::kLayerEmbedding, false, "Embedding") {
-  reset_weight_size(1);
-  reset_input_size(2);
-  reset_output_size(1);
+  reset_weight_size(1);  // 嵌入权重矩阵 [vocab_size, dim]
+  reset_input_size(2);   // token IDs + token 数量
+  reset_output_size(1);  // 嵌入输出 [token_num, dim]
 }
 
 base::Status EmbeddingLayer::check() const {

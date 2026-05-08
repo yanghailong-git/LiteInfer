@@ -1,3 +1,10 @@
+/**
+ * @brief Qwen2 模型类声明
+ *
+ * Qwen2 架构与 LLaMA 类似，主要区别：
+ *   - Wq/Wk/Wv 带有 bias（has_bias=true）
+ *   - 使用 BPE tokenizer（tiktoken）
+ */
 #ifndef INFER_INCLUDE_MODEL_LLAMA_H_
 #define INFER_INCLUDE_MODEL_LLAMA_H_
 #include <base/cuda_config.h>
@@ -8,6 +15,7 @@
 #include "op/swiglu.h"
 namespace model {
 
+/** @brief Qwen2 模型所有层的集合 */
 struct Qwen2Layers {
   std::shared_ptr<op::Layer> add_layer_;
   std::shared_ptr<op::Layer> rope_layer_;

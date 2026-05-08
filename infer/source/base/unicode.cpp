@@ -1,3 +1,69 @@
+/**
+ * @file unicode.cpp
+ * @brief Unicode 处理核心模块：UTF-8 编解码、字符属性查询、NFD 规范化、BPE 正则预切分
+ *
+ * 本文件为 LiteInfer 的 tokenizer（BPE / SentencePiece）提供完整的 Unicode 底层支持。
+ * 所有功能围绕"将 UTF-8 文本预处理为 BPE 可处理的词段（words）"这一目标展开。
+ *
+ * ==================== 主要功能模块 ====================
+ *
+ * 1. UTF-8 编解码
+ *    - unicode_len_utf8(char)              : 根据首字节高4位查表判断 UTF-8 字符长度
+ *    - unicode_cpt_from_utf8(str, offset)  : 从 UTF-8 字节流解码单个码点，同时推进 offset
+ *    - unicode_cpt_to_utf8(cp)             : 将单个码点编码为 UTF-8 字符串
+ *    - unicode_cpts_from_utf8(str)         : 整段 UTF-8 → 码点数组
+ *
+ * 2. 字符属性查询
+ *    - unicode_cpt_flags_array()           : 一次性构建以码点为索引的 O(1) 属性数组
+ *    - unicode_cpt_flags(cp)               : 查询单个码点的属性（字母/数字/空白/标点等）
+ *    - unicode_tolower(cp)                 : 大写码点 → 小写码点
+ *
+ * 3. NFD 规范化（Unicode Normalization Form D）
+ *    - unicode_cpts_normalize_nfd(cpts)    : 将码点数组做规范分解
+ *      例如 À(U+00C0) → A(U+0041)，用于避免等价字符的不同编码形式导致切分不一致
+ *
+ * 4. 字节 ↔ UTF-8 编码映射（BPE 关键机制）
+ *    - unicode_byte_to_utf8_map() / unicode_utf8_to_byte_map()
+ *      构建 256 个字节值 ↔ 可打印 UTF-8 字符串的双向映射：
+ *      - 先填入可直接打印的 Latin-1 字符
+ *      - 剩余字节按顺序映射到扩展 Unicode 区段（从 U+0100 开始）
+ *      保证任何字节序列都能被 BPE 处理
+ *    - unicode_byte_encoding_process()     : 对 BPE 切分后的每个 word 做字节编码转换
+ *
+ * 5. 正则预切分（BPE tokenizer 前处理核心）
+ *    由于 C++ std::regex 不支持 Unicode 属性类（\p{L}、\p{N} 等），本文件实现了
+ *    一套完整的替代方案：
+ *
+ *    a) 高性能手写切分（避免正则引擎开销）：
+ *       - unicode_regex_split_custom_gpt2()   : GPT-2 预切分正则的手动实现
+ *         's|'t|'re|'ve|'m|'ll|'d | ?\p{L}+ | ?\p{N}+ | ?[^\s\p{L}\p{N}]+ | \s+(?!\S) | \s+
+ *       - unicode_regex_split_custom_llama3() : LLaMA3 预切分正则的手动实现
+ *         (?i:'s|'t|'re|'ve|'m|'ll|'d) | [^\r\n\p{L}\p{N}]?\p{L}+ | \p{N}{1,3}
+ *         | ?[^\s\p{L}\p{N}]+[\r\n]* | \s*[\r\n]+ | \s+(?!\S) | \s+
+ *       两者均在码点数组上直接按规则遍历切分，不调用任何正则引擎
+ *
+ *    b) STL 正则回退：
+ *       - unicode_regex_split_stl()           : 使用 std::regex / std::wregex 的通用实现
+ *       配合"Unicode 类别坍缩"机制解决 std::regex 不支持 \p{L} 的问题
+ *
+ *    c) 主入口：
+ *       - unicode_regex_split(text, regex_exprs) : 完整的 BPE 前处理流水线
+ *         1. 文本 → 码点数组
+ *         2. 优先匹配 GPT-2 / LLaMA3 正则 → 走手写高性能切分
+ *         3. 否则走 STL 回退（含 Unicode 类别坍缩）
+ *         4. 将切分结果（offset 数组）转回 UTF-8 字符串数组
+ *         5. 对每个 word 做字节编码转换
+ *         6. 返回最终 word 列表
+ *
+ *    "Unicode 类别坍缩"机制：
+ *    C++ std::regex 不支持 \p{L}、\p{N} 等 Unicode 属性类。解决方法是：
+ *    - 把文本中每个码点"坍缩"为单字节：ASCII 保留、空白→0x0B、字母→0xD2、数字→0xD1、标点→0xD3、其他→0xD0
+ *    - 同时把正则中的 \p{L} 等替换为对应的 ASCII 字符类
+ *    - 在坍缩后的文本上运行标准 std::regex，从而绕过 Unicode 属性限制
+ *
+ * 依赖：base/unicode-data.cpp（自动生成的 Unicode 属性静态数据库）
+ */
+
 #if defined(_MSC_VER)
 #define _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING
 #endif

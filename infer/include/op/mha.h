@@ -1,8 +1,15 @@
+/**
+ * @brief 多头注意力（MHA）算子层声明
+ *
+ * 封装 Multi-Head Attention 计算，支持 MHA 和 GQA（通过 kv_mul）。
+ * 输入包括 query、score 缓冲区、key_cache、value_cache；输出为注意力结果。
+ */
 #ifndef INFER_INLCUDE_MHA_H
 #define INFER_INLCUDE_MHA_H
 #include <base/cuda_config.h>
 #include "layer.h"
 namespace op {
+
 class MultiHeadAttention : public op::Layer {
  public:
   explicit MultiHeadAttention(base::DeviceType device_type, int32_t layer_index,

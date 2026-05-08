@@ -1,3 +1,11 @@
+/**
+ * @brief 文本编码/解码算子层声明
+ *
+ * 提供三种 tokenizer 实现：
+ *   - SpeEncodeLayer：SentencePiece（.model），用于 LLaMA2
+ *   - BpeEncodeLayer：BPE/tiktoken（.json），用于 LLaMA3
+ *   - QwenEncodeLayer：继承 BpeEncodeLayer，使用 Qwen 特有 special token，用于 Qwen2/3
+ */
 #ifndef INFER_INCLUDE_OP_ENCODE_H_
 #define INFER_INCLUDE_OP_ENCODE_H_
 #include <sentencepiece_processor.h>
@@ -12,6 +20,7 @@
 #endif
 namespace op {
 
+/** @brief 编码层抽象基类：定义 encode/decode/is_sentence_ending/vocab_size 接口 */
 class EncodeLayerBase : public Layer {
  public:
   explicit EncodeLayerBase(std::string token_model_path, bool has_bos, bool has_eos)

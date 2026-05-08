@@ -1,9 +1,17 @@
 
+/**
+ * @brief 词嵌入（Embedding）算子层声明
+ *
+ * EmbeddingLayer 根据 token ID 从权重矩阵中查找对应的嵌入向量。
+ * EmbeddingOutput 封装了 embedding 操作的三个输出：token IDs、嵌入向量、token 数量。
+ */
 #ifndef INFER_INCLUDE_OP_EMBEDDING_H_
 #define INFER_INCLUDE_OP_EMBEDDING_H_
 #include <utility>
 #include "layer.h"
 namespace op {
+
+/** @brief Embedding 层的输出结构体（token IDs + 嵌入张量 + token 数量） */
 struct EmbeddingOutput {
   tensor::Tensor input_tokens;
   tensor::Tensor input_embeddings;

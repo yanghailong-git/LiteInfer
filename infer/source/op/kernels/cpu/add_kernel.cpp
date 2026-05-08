@@ -1,7 +1,15 @@
 #include "add_kernel.h"
 #include <armadillo>
 #include "base/base.h"
+
 namespace kernel {
+
+/**
+ * @brief CPU 逐元素加法内核实现
+ *
+ * 使用 Armadillo 的 fvec 将三个张量包装为向量视图，
+ * 执行 output = input1 + input2 的逐元素加法。
+ */
 void add_kernel_cpu(const tensor::Tensor& input1, const tensor::Tensor& input2,
                     const tensor::Tensor& output, void* stream) {
   UNUSED(stream);
@@ -12,6 +20,7 @@ void add_kernel_cpu(const tensor::Tensor& input1, const tensor::Tensor& input2,
   CHECK_EQ(input1.size(), input2.size());
   CHECK_EQ(input1.size(), output.size());
 
+  // 使用 Armadillo 的 fvec 创建零拷贝向量视图（不复制数据）
   arma::fvec input_vec1(const_cast<float*>(input1.ptr<float>()), input1.size(), false, true);
   arma::fvec input_vec2(const_cast<float*>(input2.ptr<float>()), input2.size(), false, true);
   arma::fvec output_vec(const_cast<float*>(output.ptr<float>()), output.size(), false, true);

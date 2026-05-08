@@ -1,3 +1,44 @@
+/**
+ * @file unicode-data.cpp
+ * @brief Unicode 字符属性静态数据库（由 scripts/gen-unicode-data.py 自动生成）
+ *
+ * 本文件不包含任何可执行逻辑，纯粹是由 Python 脚本从 Unicode 官方数据库解析后
+ * 生成的静态数据表。目的是将 tokenizer 所需的 Unicode 属性信息以 C++ 容器形式
+ * 硬编码编译进二进制，避免运行时依赖外部 ICU 库或庞大的 UnicodeData.txt 文件。
+ *
+ * 导出的 5 个全局常量数据结构：
+ *
+ * 1. unicode_ranges_flags（vector<pair<uint32_t, uint16_t>>）
+ *    Unicode 码点范围 → 字符属性标志的行程编码表。
+ *    每个元素记录 [起始码点, flags]，范围结束由下一个元素的起始码点减 1 隐式决定。
+ *    flags 的各位表示字符类别：字母、数字、标点、空白、控制字符、组合标记、符号等。
+ *    供 tokenizer 快速判断"当前字符是什么类型"，用于预切分文本。
+ *
+ * 2. unicode_set_whitespace（unordered_set<uint32_t>）
+ *    所有 Unicode 空白字符的码点集合，包含 ASCII 控制字符（\t, \n, \r 等）、
+ *    各种 Unicode 空格（U+00A0, U+2000~U+200A, U+3000 全角空格等）。
+ *    用于文本 trim、按空白分割 token 等预处理。
+ *
+ * 3. unicode_map_lowercase（unordered_map<uint32_t, uint32_t>）
+ *    大写 Unicode 码点 → 小写码点的映射表。覆盖 ASCII、拉丁扩展、希腊语、
+ *    西里尔字母及各类罕见字符。用于文本的大小写规范化（case folding）。
+ *
+ * 4. unicode_map_uppercase（unordered_map<uint32_t, uint32_t>）
+ *    小写 Unicode 码点 → 大写码点的映射表，与 lowercase 表互为逆映射。
+ *
+ * 5. unicode_ranges_nfd（vector<range_nfd>）
+ *    NFD（Normalization Form D，规范分解）映射表。
+ *    每个元素为 {first, last, nfd_base}，表示 [first, last] 范围内的字符
+ *    在 NFD 规范化下可分解为 nfd_base（基础字符）+ 零个或多个组合标记。
+ *    例如 À-U+00C0 → A（U+0041）+ 组合重音符号。
+ *    用于 tokenizer 预处理时的 Unicode 规范化，避免等价字符的不同编码形式
+ *    导致 token 切分不一致。
+ *
+ * 工作流：
+ *   文本输入 → 逐字符查上述表 → 判断字符类型 / 转换大小写 / 规范化分解
+ *          → 交给 BPE / SentencePiece 进行 token 切分
+ */
+
 // generated with scripts/gen-unicode-data.py
 
 #include "base/unicode-data.h"

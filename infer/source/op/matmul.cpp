@@ -1,18 +1,36 @@
+/**
+ * @brief 矩阵乘法（Matmul）算子层实现
+ *
+ * MatmulLayer 执行矩阵乘法 y = x · W^T (+ bias)。支持两种模式：
+ *   - FP32：标准浮点矩阵乘法
+ *   - INT8 量化：权重以 INT8 存储，通过 per-group scale 在计算时动态反量化
+ *
+ * 当 has_bias_ 为 true 时，乘法结果还会与 bias 做逐元素加法。
+ */
 #include "op/matmul.h"
 #include "kernels/cpu/matmul_kernel.h"
 #include "kernels/kernels_interface.h"
 namespace op {
+
+/**
+ * @brief 构造函数
+ * @param device_type    运行设备类型
+ * @param dim0           输出维度（weight 的行数）
+ * @param dim1           输入维度（weight 的列数）
+ * @param is_quant_layer 是否使用 INT8 量化权重
+ * @param has_bias       是否包含偏置项
+ */
 MatmulLayer::MatmulLayer(base::DeviceType device_type, int32_t dim0, int32_t dim1,
                          bool is_quant_layer, bool has_bias)
     : LayerParam(device_type, LayerType::kLayerMatmul, is_quant_layer, "Matmul"),
       dim0_(dim0),
       dim1_(dim1),
       has_bias_(has_bias) {
-  reset_input_size(1);
-  reset_output_size(1);
-  reset_weight_size(1);
+  reset_input_size(1);   // 输入向量 x
+  reset_output_size(1);  // 输出向量 y
+  reset_weight_size(1);  // 权重矩阵 W
   if (has_bias_) {
-    bias_.resize(1);
+    bias_.resize(1);     // 偏置向量 b
   }
 }
 
@@ -54,6 +72,15 @@ base::Status MatmulLayer::check() const {
   return base::error::Success();
 }
 
+/**
+ * @brief 前向传播：执行矩阵乘法（可选量化）和偏置加法
+ * @return 成功返回 Success
+ *
+ * 流程：
+ *   1) 量化模式 → 调用 INT8 matmul kernel（带 group-wise scales）
+ *   2) 普通模式 → 调用 FP32 matmul kernel
+ *   3) 若有 bias → 调用 add kernel 将 bias 加到输出上
+ */
 base::Status MatmulLayer::forward() {
   auto status = check();
   if (!status) {
@@ -79,6 +106,16 @@ base::Status MatmulLayer::forward() {
   return base::error::Success();
 }
 
+/**
+ * @brief 设置偏置向量
+ * @param idx          偏置索引（目前仅支持 0）
+ * @param dim          偏置向量长度
+ * @param bias_ptr     偏置数据指针
+ * @param device_type  偏置数据所在设备类型
+ * @return 成功返回 Success
+ *
+ * 量化模式下，偏置也以 INT8 存储，并伴随 per-group scales。
+ */
 base::Status MatmulLayer::set_bias(int32_t idx, int32_t& dim, const void* bias_ptr,
                                    base::DeviceType device_type) {
   CHECK_GE(idx, 0);
@@ -117,21 +154,34 @@ base::Status MatmulLayer::set_bias(int32_t idx, int32_t& dim, const void* bias_p
   return base::error::Success();
 }
 
+/**
+ * @brief 获取可变的偏置张量
+ * @param idx 偏置索引
+ * @return 偏置张量引用
+ */
 tensor::Tensor& MatmulLayer::get_bias(int32_t idx) {
   CHECK_GE(idx, 0);
   CHECK_LT(idx, bias_.size());
   return bias_.at(idx);
 }
 
+/**
+ * @brief 获取只读的偏置张量
+ * @param idx 偏置索引
+ * @return 偏置张量常量引用
+ */
 const tensor::Tensor& MatmulLayer::get_bias(int32_t idx) const {
   CHECK_GE(idx, 0);
   CHECK_LT(idx, bias_.size());
   return bias_.at(idx);
 }
 
+/**
+ * @brief 将层内的张量（weight 和 bias）迁移到 CUDA 设备
+ */
 void MatmulLayer::to_cuda() {
-  LayerParam::to_cuda();
-  if (has_bias_) {
+  LayerParam::to_cuda();  // 迁移 weight 和 scales
+  if (has_bias_) {        // 迁移 bias
     for (auto& bias : bias_) {
       bias.to_cuda(cuda_config_ ? cuda_config_->stream : nullptr);
     }
