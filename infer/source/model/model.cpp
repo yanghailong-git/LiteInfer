@@ -348,18 +348,10 @@ tensor::Tensor Model::fill_input(const tensor::Tensor& pos_tensor,
   if (is_prompt) {
     index = pos;
   }
-#if defined(QWEN3_SUPPORT)
-  std::shared_ptr<base::Buffer> input_emb_buffer = std::make_shared<base::Buffer>(
-      config_->hidden_dim_ * sizeof(float), nullptr,
-      input_embeddings.ptr<float>(index * config_->hidden_dim_), true);
-  tensor::Tensor input(base::DataType::kDataTypeFp32, config_->hidden_dim_);
-
-#else
   std::shared_ptr<base::Buffer> input_emb_buffer =
       std::make_shared<base::Buffer>(config_->dim_ * sizeof(float), nullptr,
                                      input_embeddings.ptr<float>(index * config_->dim_), true);
   tensor::Tensor input(base::DataType::kDataTypeFp32, config_->dim_);
-#endif
   input.assign(input_emb_buffer);
   input.set_device_type(device_type_);
   return input;

@@ -744,6 +744,31 @@ op::EmbeddingOutput Qwen3Model::embedding(const std::vector<int>& tokens) const 
 }
 
 /**
+ * @brief 构造模型单步输入张量（Qwen3 特化版）
+ *
+ * Qwen3 的 embedding 维度为 hidden_dim_（而非 dim_），
+ * 因此从 embedding 输出中提取向量时使用 hidden_dim_ 作为步长。
+ */
+tensor::Tensor Qwen3Model::fill_input(const tensor::Tensor& pos_tensor,
+                                      const op::EmbeddingOutput& embedding_output,
+                                      bool is_prompt) const {
+  const int32_t pos = pos_tensor.index<int32_t>(0);
+  auto [input_tokens, input_embeddings, input_token_num] = embedding_output;
+
+  int32_t index = 0;
+  if (is_prompt) {
+    index = pos;
+  }
+  std::shared_ptr<base::Buffer> input_emb_buffer = std::make_shared<base::Buffer>(
+      config_->hidden_dim_ * sizeof(float), nullptr,
+      input_embeddings.ptr<float>(index * config_->hidden_dim_), true);
+  tensor::Tensor input(base::DataType::kDataTypeFp32, config_->hidden_dim_);
+  input.assign(input_emb_buffer);
+  input.set_device_type(device_type_);
+  return input;
+}
+
+/**
  * @brief 生成最终分类 logits
  *
  * 执行流程：

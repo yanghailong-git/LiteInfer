@@ -70,6 +70,10 @@ class Qwen3Model : public Model {
 
   op::EmbeddingOutput embedding(const std::vector<int>& tokens) const override;
 
+  tensor::Tensor fill_input(const tensor::Tensor& pos_tensor,
+                            const op::EmbeddingOutput& embedding_output,
+                            bool is_prompt) const override;
+
  private:
   void init_mem() override;
 
